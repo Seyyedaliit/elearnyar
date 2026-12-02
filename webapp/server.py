@@ -9,6 +9,9 @@ import sys
 import os
 import json
 import ssl
+import time
+import base64
+import re
 import socket
 import urllib.request
 import urllib.parse
@@ -31,6 +34,7 @@ class ElearnProxyHandler(SimpleHTTPRequestHandler):
         self.send_header('Access-Control-Allow-Origin', '*')
         self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
         self.send_header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With')
+        self.send_header('Access-Control-Expose-Headers', 'Content-Disposition, X-File-Name')
         super().end_headers()
 
     def do_OPTIONS(self):
@@ -38,11 +42,6 @@ class ElearnProxyHandler(SimpleHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
-        parsed = urllib.parse.urlparse(self.path)
-        if parsed.path == '/api/download':
-            self.handle_download(parsed)
-            return
-        
         # Serve static web files
         super().do_GET()
 
@@ -51,19 +50,73 @@ class ElearnProxyHandler(SimpleHTTPRequestHandler):
         if parsed.path == '/api/courses':
             self.handle_fetch_courses()
             return
+        if parsed.path == '/api/download':
+            self.handle_download_post()
+            return
+        if parsed.path == '/api/upload':
+            self.handle_upload_post()
+            return
         
         self.send_error(404, "Endpoint not found")
 
-    def handle_download(self, parsed):
-        query = urllib.parse.parse_qs(parsed.query)
-        guid = query.get('guid', [''])[0]
-        if not guid:
-            self.send_error(400, "Missing guid")
-            return
-        target_url = f"{BASE_URL}/Downloader.aspx?guid={urllib.parse.quote(guid)}"
-        self.send_response(302)
-        self.send_header('Location', target_url)
-        self.end_headers()
+    def handle_download_post(self):
+        try:
+            content_length = int(self.headers.get('Content-Length', 0))
+            post_body = self.rfile.read(content_length)
+            req_data = json.loads(post_body.decode('utf-8'))
+            username = str(req_data.get('username', '')).strip()
+            password = str(req_data.get('password', '')).strip()
+            tc_id = str(req_data.get('tcInfoId', '')).strip()
+            guid = str(req_data.get('guid', '')).strip()
+            is_exercise = bool(req_data.get('isExercise', False))
+            suggested_filename = str(req_data.get('filename', '')).strip()
+
+            if not username or not password:
+                self.send_json_response({"error": "اطلاعات ورود یافت نشد."}, 400)
+                return
+            if not guid:
+                self.send_json_response({"error": "این تمرین فایلی برای دریافت ندارد." if is_exercise else "شناسه فایل یافت نشد."}, 400)
+                return
+
+            file_bytes, filename, content_type = download_elearn_file(username, password, tc_id, guid, is_exercise, suggested_filename)
+            encoded_name = urllib.parse.quote(filename)
+            self.send_response(200)
+            self.send_header('Content-Type', content_type or 'application/octet-stream')
+            self.send_header('Content-Disposition', f'attachment; filename="elearn_file"; filename*=UTF-8\'\'{encoded_name}')
+            self.send_header('X-File-Name', encoded_name)
+            self.send_header('Content-Length', str(len(file_bytes)))
+            self.end_headers()
+            self.wfile.write(file_bytes)
+        except Exception as e:
+            print(f"[!] خطای دانلود: {str(e)}")
+            self.send_json_response({"error": str(e)}, 500)
+
+    def handle_upload_post(self):
+        try:
+            content_length = int(self.headers.get('Content-Length', 0))
+            post_body = self.rfile.read(content_length)
+            req_data = json.loads(post_body.decode('utf-8'))
+            username = str(req_data.get('username', '')).strip()
+            password = str(req_data.get('password', '')).strip()
+            tc_id = str(req_data.get('tcInfoId', '')).strip()
+            exc_id = str(req_data.get('excId', '')).strip()
+            filename = str(req_data.get('filename', 'answer.pdf')).strip()
+            description = str(req_data.get('description', '')).strip()
+            file_b64 = str(req_data.get('fileBase64', '')).strip()
+
+            if not username or not password:
+                self.send_json_response({"error": "اطلاعات ورود یافت نشد."}, 400)
+                return
+            if not tc_id or not exc_id or not file_b64:
+                self.send_json_response({"error": "اطلاعات ارسال تمرین ناقص است."}, 400)
+                return
+
+            file_bytes = base64.b64decode(file_b64)
+            msg = upload_elearn_answer(username, password, tc_id, exc_id, filename, description, file_bytes)
+            self.send_json_response({"status": "ok", "message": msg}, 200)
+        except Exception as e:
+            print(f"[!] خطای آپلود: {str(e)}")
+            self.send_json_response({"error": str(e)}, 500)
 
     def handle_fetch_courses(self):
         try:
@@ -386,6 +439,149 @@ def fetch_all_elearn_data(username, password):
             pass
 
     return courses
+
+
+def _login_and_bind_course(username, password, tc_id):
+    opener = make_opener()
+
+    req = urllib.request.Request(f"{BASE_URL}/index.aspx", headers={"User-Agent": USER_AGENT})
+    with opener.open(req, timeout=20) as resp:
+        resp.read()
+
+    login_payload = json.dumps({"valuser": username, "valpass": password, "setpass": "0"}).encode('utf-8')
+    login_req = urllib.request.Request(
+        f"{BASE_URL}/Index.aspx/get_login",
+        data=login_payload,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Content-Type": "application/json; charset=utf-8",
+            "Accept": "application/json, text/javascript, */*; q=0.01",
+            "X-Requested-With": "XMLHttpRequest",
+            "Referer": f"{BASE_URL}/index.aspx"
+        }
+    )
+    with opener.open(login_req, timeout=20) as resp:
+        login_res = json.loads(resp.read().decode('utf-8'))
+        d = login_res.get("d") or {}
+        if d.get("Item1") != "ok":
+            raise Exception("نام کاربری یا کلمه عبور اشتباه است.")
+
+    course_url = f"{BASE_URL}/STCoursepage.aspx?CLid={urllib.parse.quote(tc_id)}"
+    with opener.open(urllib.request.Request(course_url, headers={"User-Agent": USER_AGENT}), timeout=15) as resp:
+        resp.read()
+
+    req_info = urllib.request.Request(
+        f"{BASE_URL}/STCoursepage.aspx/GetInfo",
+        data=b"{}",
+        headers={
+            "User-Agent": USER_AGENT,
+            "Content-Type": "application/json; charset=utf-8",
+            "X-Requested-With": "XMLHttpRequest",
+            "Referer": course_url
+        }
+    )
+    with opener.open(req_info, timeout=15) as resp:
+        resp.read()
+
+    return opener, course_url
+
+
+def download_elearn_file(username, password, tc_id, guid, is_exercise, suggested_filename):
+    opener, course_url = _login_and_bind_course(username, password, tc_id)
+
+    prep_endpoint = "/STCoursepage.aspx/GetExFile" if is_exercise else "/STCoursepage.aspx/GetLearnFile"
+    prep_payload = json.dumps({"ExcId": guid} if is_exercise else {"LeId": guid}).encode('utf-8')
+    req_prep = urllib.request.Request(
+        f"{BASE_URL}{prep_endpoint}",
+        data=prep_payload,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Content-Type": "application/json; charset=utf-8",
+            "X-Requested-With": "XMLHttpRequest",
+            "Referer": course_url
+        }
+    )
+    with opener.open(req_prep, timeout=15) as resp:
+        prep_body = resp.read().decode('utf-8', errors='ignore')
+        if "nodate" in prep_body:
+            raise Exception("پیش از شروع مهلت، امکان دریافت فایل وجود ندارد.")
+
+    req_dl = urllib.request.Request(
+        f"{BASE_URL}/DownLoad.ashx",
+        headers={"User-Agent": USER_AGENT, "Referer": course_url}
+    )
+    with opener.open(req_dl, timeout=45) as resp:
+        file_bytes = resp.read()
+        if not file_bytes:
+            raise Exception("فایل دریافت شده خالی است.")
+        disp = resp.headers.get("Content-Disposition", "")
+        content_type = resp.headers.get("Content-Type", "application/octet-stream")
+
+    filename = suggested_filename
+    if "filename=" in disp:
+        m = re.search(r'filename\*?=(?:UTF-8\'\')?["\']?([^"\';]+)["\']?', disp, re.IGNORECASE)
+        if m:
+            raw_name = m.group(1)
+            try:
+                filename = urllib.parse.unquote(raw_name)
+            except Exception:
+                filename = raw_name
+
+    if not filename:
+        filename = f"elearn_file_{int(time.time())}{'.pdf' if is_exercise else '.dat'}"
+    filename = re.sub(r'[\\/:*?"<>|\r\n]', '_', filename).strip() or "elearn_file"
+    return file_bytes, filename, content_type
+
+
+def upload_elearn_answer(username, password, tc_id, exc_id, filename, description, file_bytes):
+    opener, course_url = _login_and_bind_course(username, password, tc_id)
+    clean_name = re.sub(r'[\\/:*?"<>|\r\n]', '_', filename).strip() or "answer.pdf"
+    boundary = f"----WebKitFormBoundary{int(time.time() * 1000)}"
+
+    body = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="file"; filename="{clean_name}"\r\n'
+        f"Content-Type: application/octet-stream\r\n\r\n"
+    ).encode('utf-8') + file_bytes + f"\r\n--{boundary}--\r\n".encode('utf-8')
+
+    upload_url = f"{BASE_URL}/UploadAnswer.ashx?ExcId={urllib.parse.quote(exc_id)}&&StNu={urllib.parse.quote(username)}"
+    req_up = urllib.request.Request(
+        upload_url,
+        data=body,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "Referer": course_url
+        }
+    )
+    with opener.open(req_up, timeout=45) as resp:
+        resp.read()
+
+    ext = os.path.splitext(clean_name)[1]
+    save_payload = json.dumps({
+        "ExcId": exc_id,
+        "ExcDesc": description or "",
+        "FileName": clean_name,
+        "FileType": ext,
+        "FileSize": str(len(file_bytes)),
+        "IsEdit": "false"
+    }).encode('utf-8')
+
+    req_save = urllib.request.Request(
+        f"{BASE_URL}/STCoursepage.aspx/SaveAnswer",
+        data=save_payload,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Content-Type": "application/json; charset=utf-8",
+            "X-Requested-With": "XMLHttpRequest",
+            "Referer": course_url
+        }
+    )
+    with opener.open(req_save, timeout=15) as resp:
+        save_body = resp.read().decode('utf-8', errors='ignore')
+        if "oksave" in save_body or "okedit" in save_body:
+            return "پاسخ تمرین با موفقیت ارسال و ثبت شد."
+        raise Exception(f"خطا در ثبت نهایی پاسخ: {save_body}")
 
 
 def get_local_ip():

@@ -1,5 +1,5 @@
 // Service Worker for elearnyar PWA
-const CACHE_NAME = 'elearnyar-cache-v2.0';
+const CACHE_NAME = 'elearnyar-cache-v2.1';
 const ASSETS_TO_CACHE = [
   '/',
   '/style.css',
@@ -58,6 +58,43 @@ self.addEventListener('fetch', (event) => {
       }).catch(() => {
         return caches.match('/');
       });
+    })
+  );
+});
+
+// Handle notification clicks on iOS / Android / Desktop PWA
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ('focus' in client) {
+          return client.focus();
+        }
+      }
+      if (clients.openWindow) {
+        return clients.openWindow('/');
+      }
+    })
+  );
+});
+
+// Handle incoming push notifications (if subscribed in future)
+self.addEventListener('push', (event) => {
+  let payload = { title: 'سامانه ایلرن!', body: 'به‌روزرسانی جدیدی ثبت شده است.' };
+  try {
+    if (event.data) payload = event.data.json();
+  } catch (e) {
+    if (event.data) payload.body = event.data.text();
+  }
+  event.waitUntil(
+    self.registration.showNotification(payload.title || 'سامانه ایلرن!', {
+      body: payload.body || '',
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
+      dir: 'rtl',
+      lang: 'fa',
+      vibrate: [200, 100, 200]
     })
   );
 });
