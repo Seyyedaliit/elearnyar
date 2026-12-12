@@ -1,9 +1,7 @@
-// Service Worker for elearnyar PWA
-const CACHE_NAME = 'elearnyar-cache-v2.2';
+// Service Worker for elearnyar PWA - Network-First for fresh updates
+const CACHE_NAME = 'elearnyar-cache-v2.3';
 const ASSETS_TO_CACHE = [
   '/',
-  '/style.css',
-  '/app.js',
   '/manifest.json',
   '/apple-touch-icon.png',
   '/icons/icon-192.png',
@@ -33,30 +31,22 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Navigation requests: always serve cached root '/' if offline or network fails
-  if (event.request.mode === 'navigate') {
-    event.respondWith(
-      fetch(event.request).catch(() => caches.match('/'))
-    );
-    return;
-  }
-
+  // Network-First strategy: always load latest code when online, fallback to cache offline
   event.respondWith(
-    caches.match(event.request).then((cachedResponse) => {
-      if (cachedResponse) {
-        return cachedResponse;
-      }
-      return fetch(event.request).then((networkResponse) => {
-        if (!networkResponse || networkResponse.status !== 200) {
-          return networkResponse;
-        }
+    fetch(event.request).then((networkResponse) => {
+      if (networkResponse && networkResponse.status === 200) {
         const responseToCache = networkResponse.clone();
         caches.open(CACHE_NAME).then((cache) => {
           cache.put(event.request, responseToCache);
         });
-        return networkResponse;
-      }).catch(() => {
-        return caches.match('/');
+      }
+      return networkResponse;
+    }).catch(() => {
+      return caches.match(event.request).then((cached) => {
+        if (cached) return cached;
+        if (event.request.mode === 'navigate') {
+          return caches.match('/');
+        }
       });
     })
   );
@@ -79,7 +69,7 @@ self.addEventListener('notificationclick', (event) => {
   );
 });
 
-// Handle incoming push notifications (if subscribed in future)
+// Handle incoming push notifications
 self.addEventListener('push', (event) => {
   let payload = { title: 'سامانه ایلرن!', body: 'به‌روزرسانی جدیدی ثبت شده است.' };
   try {
