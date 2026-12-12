@@ -148,6 +148,8 @@ const UI = {
   layoutEmptyMessages: document.getElementById('layout-empty-messages'),
   listAttendance: document.getElementById('list-attendance'),
   layoutEmptyAttendance: document.getElementById('layout-empty-attendance'),
+  listVirtualClasses: document.getElementById('list-virtual-classes'),
+  layoutEmptyVirtual: document.getElementById('layout-empty-virtual'),
   modalLogin: document.getElementById('modal-login'),
   formLogin: document.getElementById('form-login'),
   inputUsername: document.getElementById('input-username'),
@@ -639,6 +641,48 @@ function renderAttendance() {
   });
 }
 
+function renderVirtualClasses() {
+  if (!UI.listVirtualClasses) return;
+  UI.listVirtualClasses.innerHTML = '';
+  if (UI.layoutEmptyVirtual) {
+    UI.layoutEmptyVirtual.style.display = (State.courses.length === 0) ? 'flex' : 'none';
+  }
+
+  State.courses.forEach((c) => {
+    const schedule = String(c.presentDesc || '').replace(/\r\n/g, ' • ').replace(/\n/g, ' • ').replace(/•\s*$/, '').trim();
+    const isLive = Boolean(c.onTime);
+
+    const card = document.createElement('div');
+    card.className = 'exercise-card glass-card';
+    card.innerHTML = `
+      <div class="card-top-row">
+        <div class="course-and-badge">
+          <span class="badge-course">${escapeHtml(c.name)}</span>
+        </div>
+        <span class="${isLive ? 'badge-present' : 'badge-gray'}">
+          ${isLive ? '🟢 فعال' : '🕒 خارج از ساعت'}
+        </span>
+      </div>
+      <div class="card-info-row">
+        <span>استاد: <strong style="color:var(--text-primary);">${escapeHtml(c.teacherName)}</strong>${c.groupNo ? ` (گروه ${toPersianDigits(c.groupNo)})` : ''}</span>
+      </div>
+      ${schedule ? `<div class="card-info-row"><span>🕒 زمان کلاس: ${escapeHtml(toPersianDigits(schedule))}</span></div>` : ''}
+      <div class="card-divider"></div>
+      <div class="card-actions-row">
+        <button class="btn-primary" style="width: 100%; padding: 11px; font-size: 13px;" data-action="join-vc">
+          🎥 ورود به کلاس مجازی (Adobe Connect)
+        </button>
+      </div>
+    `;
+
+    card.querySelector('[data-action="join-vc"]').addEventListener('click', function () {
+      handleJoinVirtualClass(c, this);
+    });
+
+    UI.listVirtualClasses.appendChild(card);
+  });
+}
+
 function toggleCourse(tcInfoId) {
   if (State.expandedCourses.has(tcInfoId)) {
     State.expandedCourses.delete(tcInfoId);
@@ -663,6 +707,7 @@ function updateAllUI() {
   renderLearningAccordion();
   renderMessages();
   renderAttendance();
+  renderVirtualClasses();
   NotifManager.updateUI();
 
   if (State.unseenNewIds.size > 0) {
@@ -1056,6 +1101,63 @@ if (UI.formUpload) {
       showToast(err.message || 'خطا در ارسال تمرین.', 'error');
     }
   });
+}
+
+// --- Virtual Class (Adobe Connect) Join Handler ---
+async function handleJoinVirtualClass(course, btnEl) {
+  if (State.isDemo) {
+    showToast('در حالت نمایشی امکان ورود به کلاس مجازی واقعی وجود ندارد.', 'error');
+    return;
+  }
+  const guid = course.tcInfoGuid || '';
+  if (!guid) {
+    showToast('شناسه کلاس مجازی یافت نشد. لطفاً یک بار دکمه رفرش بالا را بزنید.', 'error');
+    return;
+  }
+
+  const origText = btnEl ? btnEl.textContent : '';
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = 'در حال دریافت لینک کلاس...';
+  }
+  showToast(`در حال دریافت لینک کلاس مجازی ${course.name}...`);
+
+  // Open window synchronously to avoid iOS Safari popup blocking
+  const popupWin = window.open('', '_blank');
+
+  try {
+    const endpoint = `${getApiBase()}/api/classlink`;
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: State.username,
+        password: State.password,
+        tcguid: guid
+      })
+    });
+
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data.url) {
+      if (popupWin && !popupWin.closed) popupWin.close();
+      throw new Error(data.error || `خطا در دریافت لینک کلاس (${resp.status})`);
+    }
+
+    showToast('در حال انتقال به Adobe Connect...', 'success');
+    if (popupWin && !popupWin.closed) {
+      popupWin.location.href = data.url;
+    } else {
+      window.location.href = data.url;
+    }
+  } catch (err) {
+    if (popupWin && !popupWin.closed) popupWin.close();
+    showToast(err.message || 'خطا در اتصال به کلاس مجازی.', 'error');
+  } finally {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = origText;
+    }
+  }
 }
 
 // --- Native iOS Calendar (.ics) Reminder Export ---

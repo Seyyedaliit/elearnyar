@@ -10,6 +10,9 @@ import java.util.List;
 public class Course implements Serializable {
 
     private String tcInfoId;
+    private String tcInfoGuid;
+    private boolean onTime;
+    private String presentDesc;
     private String name;
     private String groupNo;
     private int unitType; // 1 = theory, 2 = practical
@@ -36,6 +39,15 @@ public class Course implements Serializable {
 
     public String getTcInfoId() { return tcInfoId; }
     public void setTcInfoId(String tcInfoId) { this.tcInfoId = tcInfoId; }
+
+    public String getTcInfoGuid() { return tcInfoGuid != null ? tcInfoGuid : ""; }
+    public void setTcInfoGuid(String tcInfoGuid) { this.tcInfoGuid = tcInfoGuid; }
+
+    public boolean isOnTime() { return onTime; }
+    public void setOnTime(boolean onTime) { this.onTime = onTime; }
+
+    public String getPresentDesc() { return presentDesc != null ? presentDesc : ""; }
+    public void setPresentDesc(String presentDesc) { this.presentDesc = presentDesc; }
 
     public String getName() { return name != null ? name : ""; }
     public void setName(String name) { this.name = name; }
@@ -107,6 +119,9 @@ public class Course implements Serializable {
     public JSONObject toJson() throws JSONException {
         JSONObject obj = new JSONObject();
         obj.put("tcInfoId", tcInfoId);
+        obj.put("tcInfoGuid", tcInfoGuid != null ? tcInfoGuid : "");
+        obj.put("onTime", onTime);
+        obj.put("presentDesc", presentDesc != null ? presentDesc : "");
         obj.put("name", name);
         obj.put("groupNo", groupNo);
         obj.put("unitType", unitType);
@@ -147,6 +162,9 @@ public class Course implements Serializable {
     public static Course fromJson(JSONObject obj) {
         Course c = new Course();
         c.tcInfoId = obj.optString("tcInfoId", "");
+        c.tcInfoGuid = obj.optString("tcInfoGuid", "");
+        c.onTime = obj.optBoolean("onTime", false);
+        c.presentDesc = obj.optString("presentDesc", "");
         c.name = obj.optString("name", "");
         c.groupNo = obj.optString("groupNo", "");
         c.unitType = obj.optInt("unitType", 1);

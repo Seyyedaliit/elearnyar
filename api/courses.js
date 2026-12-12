@@ -160,6 +160,9 @@ module.exports = async (req, res) => {
     for (const item of coursesRawList) {
       courses.push({
         tcInfoId: String(item.TCInfoID || ''),
+        tcInfoGuid: String(item.TCInfoGuiID || ''),
+        onTime: Boolean(item.OnTime),
+        presentDesc: String(item.PresentDesc || ''),
         name: item.classname || '',
         groupNo: String(item.LessonGroupNo || ''),
         unitType: item.unittype || 1,

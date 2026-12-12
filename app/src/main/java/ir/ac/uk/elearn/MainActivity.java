@@ -55,7 +55,8 @@ import java.util.Set;
 public class MainActivity extends AppCompatActivity implements
         ActiveExerciseAdapter.OnExerciseActionListener,
         ExpiredExerciseAdapter.OnDownloadListener,
-        CourseAccordionAdapter.OnFileDownloadListener {
+        CourseAccordionAdapter.OnFileDownloadListener,
+        VirtualClassAdapter.OnJoinVirtualClassListener {
 
     private AppPreferences prefs;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -104,6 +105,12 @@ public class MainActivity extends AppCompatActivity implements
     private RecyclerView rvAttendance;
     private View layoutEmptyAttendance;
     private AttendanceAdapter attendanceAdapter;
+
+    // Virtual Class Tab
+    private View viewVirtualClass;
+    private RecyclerView rvVirtualClass;
+    private View layoutEmptyVirtualClass;
+    private VirtualClassAdapter virtualClassAdapter;
 
     // Data in-memory
     private final List<Course> courseList = new ArrayList<>();
@@ -235,6 +242,10 @@ public class MainActivity extends AppCompatActivity implements
         viewAttendance = findViewById(R.id.view_attendance);
         rvAttendance = findViewById(R.id.rv_attendance);
         layoutEmptyAttendance = findViewById(R.id.layout_empty_attendance);
+
+        viewVirtualClass = findViewById(R.id.view_virtual_class);
+        rvVirtualClass = findViewById(R.id.rv_virtual_class);
+        layoutEmptyVirtualClass = findViewById(R.id.layout_empty_virtual_class);
     }
 
     private void setupAdapters() {
@@ -257,10 +268,14 @@ public class MainActivity extends AppCompatActivity implements
         attendanceAdapter = new AttendanceAdapter(this);
         rvAttendance.setLayoutManager(new LinearLayoutManager(this));
         rvAttendance.setAdapter(attendanceAdapter);
+
+        virtualClassAdapter = new VirtualClassAdapter(this);
+        rvVirtualClass.setLayoutManager(new LinearLayoutManager(this));
+        rvVirtualClass.setAdapter(virtualClassAdapter);
     }
 
     private void setupListeners() {
-        // Tab switching (0: Exercises, 1: Files, 2: Messages, 3: Attendance)
+        // Tab switching (0: Exercises, 1: Files, 2: Messages, 3: Attendance, 4: Virtual Class)
         tabLayout.addOnTabSelectedListener(new TabLayout.OnTabSelectedListener() {
             @Override
             public void onTabSelected(TabLayout.Tab tab) {
@@ -269,6 +284,9 @@ public class MainActivity extends AppCompatActivity implements
                 rvCoursesAccordion.setVisibility(pos == 1 ? View.VISIBLE : View.GONE);
                 viewMessages.setVisibility(pos == 2 ? View.VISIBLE : View.GONE);
                 viewAttendance.setVisibility(pos == 3 ? View.VISIBLE : View.GONE);
+                if (viewVirtualClass != null) {
+                    viewVirtualClass.setVisibility(pos == 4 ? View.VISIBLE : View.GONE);
+                }
             }
             @Override public void onTabUnselected(TabLayout.Tab tab) {}
             @Override public void onTabReselected(TabLayout.Tab tab) {}
@@ -491,6 +509,13 @@ public class MainActivity extends AppCompatActivity implements
             layoutEmptyAttendance.setVisibility(courseList.isEmpty() ? View.VISIBLE : View.GONE);
         }
 
+        if (virtualClassAdapter != null) {
+            virtualClassAdapter.setCourses(courseList);
+        }
+        if (layoutEmptyVirtualClass != null) {
+            layoutEmptyVirtualClass.setVisibility(courseList.isEmpty() ? View.VISIBLE : View.GONE);
+        }
+
         int activeCount = activeExercises.size();
         tvActiveCountBadge.setText(PersianDateHelper.toPersianDigits(activeCount + " تمرین فعال"));
         layoutEmptyActive.setVisibility(activeCount == 0 ? View.VISIBLE : View.GONE);
@@ -647,6 +672,41 @@ public class MainActivity extends AppCompatActivity implements
     @Override
     public void onUpload(ExerciseItem item) {
         showUploadDialog(item);
+    }
+
+    @Override
+    public void onJoinVirtualClass(Course course) {
+        if (course == null) return;
+        String guid = course.getTcInfoGuid();
+        if (guid == null || guid.trim().isEmpty()) {
+            Toast.makeText(this, "لطفاً ابتدا یک بار دکمه رفرش بالا را بزنید تا شناسه کلاس مجازی دریافت شود.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (!NetworkHelper.isNetworkAvailable(this)) {
+            Toast.makeText(this, "اتصال اینترنت برقرار نیست.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        Toast.makeText(this, "در حال دریافت لینک کلاس مجازی " + course.getName() + "...", Toast.LENGTH_SHORT).show();
+        ElearnClient.getInstance().fetchClassLink(this, guid, new ElearnClient.ClassLinkCallback() {
+            @Override
+            public void onSuccess(String classUrl) {
+                mainHandler.post(() -> {
+                    try {
+                        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(classUrl));
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(intent);
+                    } catch (Exception e) {
+                        Toast.makeText(MainActivity.this, "برنامه‌ای برای باز کردن لینک کلاس یافت نشد.", Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+
+            @Override
+            public void onError(String message) {
+                mainHandler.post(() -> Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show());
+            }
+        });
     }
 
     @Override

@@ -56,6 +56,9 @@ class ElearnProxyHandler(SimpleHTTPRequestHandler):
         if parsed.path == '/api/upload':
             self.handle_upload_post()
             return
+        if parsed.path == '/api/classlink':
+            self.handle_classlink_post()
+            return
         
         self.send_error(404, "Endpoint not found")
 
@@ -117,6 +120,28 @@ class ElearnProxyHandler(SimpleHTTPRequestHandler):
         except Exception as e:
             print(f"[!] خطای آپلود: {str(e)}")
             self.send_json_response({"error": str(e)}, 500)
+
+    def handle_classlink_post(self):
+        try:
+            content_length = int(self.headers.get('Content-Length', 0))
+            post_body = self.rfile.read(content_length)
+            req_data = json.loads(post_body.decode('utf-8'))
+            username = str(req_data.get('username', '')).strip()
+            password = str(req_data.get('password', '')).strip()
+            tcguid = str(req_data.get('tcguid', '')).strip()
+
+            if not username or not password:
+                self.send_json_response({"error": "اطلاعات ورود یافت نشد."}, 400)
+                return
+            if not tcguid:
+                self.send_json_response({"error": "شناسه کلاس مجازی یافت نشد."}, 400)
+                return
+
+            url = fetch_class_link(username, password, tcguid)
+            self.send_json_response({"status": "ok", "url": url}, 200)
+        except Exception as e:
+            print(f"[!] خطای کلاس مجازی: {str(e)}")
+            self.send_json_response({"error": str(e)}, 400)
 
     def handle_fetch_courses(self):
         try:
@@ -219,6 +244,9 @@ def fetch_all_elearn_data(username, password):
     for item in courses_raw:
         c = {
             "tcInfoId": str(item.get("TCInfoID", "")),
+            "tcInfoGuid": str(item.get("TCInfoGuiID", "")),
+            "onTime": bool(item.get("OnTime", False)),
+            "presentDesc": str(item.get("PresentDesc", "")),
             "name": item.get("classname", ""),
             "groupNo": str(item.get("LessonGroupNo", "")),
             "unitType": item.get("unittype", 1),
@@ -582,6 +610,54 @@ def upload_elearn_answer(username, password, tc_id, exc_id, filename, descriptio
         if "oksave" in save_body or "okedit" in save_body:
             return "پاسخ تمرین با موفقیت ارسال و ثبت شد."
         raise Exception(f"خطا در ثبت نهایی پاسخ: {save_body}")
+
+
+def fetch_class_link(username, password, tcguid):
+    opener = make_opener()
+    with opener.open(urllib.request.Request(f"{BASE_URL}/index.aspx", headers={"User-Agent": USER_AGENT}), timeout=15) as resp:
+        resp.read()
+
+    login_payload = json.dumps({"valuser": username, "valpass": password, "setpass": "0"}).encode('utf-8')
+    login_req = urllib.request.Request(
+        f"{BASE_URL}/Index.aspx/get_login",
+        data=login_payload,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Content-Type": "application/json; charset=utf-8",
+            "X-Requested-With": "XMLHttpRequest",
+            "Referer": f"{BASE_URL}/index.aspx"
+        }
+    )
+    with opener.open(login_req, timeout=15) as resp:
+        d = (json.loads(resp.read().decode('utf-8')).get("d") or {})
+        if d.get("Item1") != "ok":
+            raise Exception("نام کاربری یا کلمه عبور اشتباه است.")
+
+    with opener.open(urllib.request.Request(f"{BASE_URL}/STClassList.aspx", headers={"User-Agent": USER_AGENT}), timeout=15) as resp:
+        resp.read()
+
+    req_link = urllib.request.Request(
+        f"{BASE_URL}/STClasslist.aspx/GetClassLink",
+        data=json.dumps({"tcguid": tcguid}).encode('utf-8'),
+        headers={
+            "User-Agent": USER_AGENT,
+            "Content-Type": "application/json; charset=utf-8",
+            "X-Requested-With": "XMLHttpRequest",
+            "Referer": f"{BASE_URL}/STClassList.aspx"
+        }
+    )
+    with opener.open(req_link, timeout=15) as resp:
+        d_val = str(json.loads(resp.read().decode('utf-8')).get("d", "")).strip()
+
+    if d_val == "nostartclass":
+        raise Exception("ساعت شروع کلاس نیست!")
+    if d_val == "resno" or not d_val:
+        raise Exception("نشست کاربری منقضی شده است.")
+    if d_val == "error":
+        raise Exception("خطای ورود به کلاس مجازی!")
+    if d_val.startswith("http://") or d_val.startswith("https://"):
+        return d_val
+    raise Exception(f"پاسخ نامعتبر از سامانه: {d_val}")
 
 
 def get_local_ip():

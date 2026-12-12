@@ -1,5 +1,5 @@
 // Service Worker for elearnyar PWA
-const CACHE_NAME = 'elearnyar-cache-v2.1';
+const CACHE_NAME = 'elearnyar-cache-v2.2';
 const ASSETS_TO_CACHE = [
   '/',
   '/style.css',

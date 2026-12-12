@@ -61,6 +61,11 @@ public class ElearnClient {
         void onError(String message);
     }
 
+    public interface ClassLinkCallback {
+        void onSuccess(String classUrl);
+        void onError(String message);
+    }
+
     private ElearnClient() {
         cookieManager = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
         CookieHandler.setDefault(cookieManager);
@@ -163,6 +168,9 @@ public class ElearnClient {
             JSONObject cObj = coursesArray.getJSONObject(i);
             Course c = new Course();
             c.setTcInfoId(cObj.optString("TCInfoID", ""));
+            c.setTcInfoGuid(cObj.optString("TCInfoGuiID", ""));
+            c.setOnTime(cObj.optBoolean("OnTime", false));
+            c.setPresentDesc(cObj.optString("PresentDesc", ""));
             c.setName(cObj.optString("classname", ""));
             c.setGroupNo(cObj.optString("LessonGroupNo", ""));
             c.setUnitType(cObj.optInt("unittype", 1));
@@ -787,6 +795,82 @@ public class ElearnClient {
                 if (callback != null) callback.onError("خطا در ارسال تمرین: " + e.getMessage());
             }
         }).start();
+    }
+
+    public void fetchClassLink(Context context, String tcInfoGuid, ClassLinkCallback callback) {
+        new Thread(() -> performFetchClassLink(context, tcInfoGuid, callback, false)).start();
+    }
+
+    private void performFetchClassLink(Context context, String tcInfoGuid, ClassLinkCallback callback, boolean isRetry) {
+        try {
+            AppPreferences prefs = AppPreferences.getInstance(context);
+            if (tcInfoGuid == null || tcInfoGuid.trim().isEmpty()) {
+                if (callback != null) callback.onError("شناسه کلاس مجازی یافت نشد. لطفاً یک بار رفرش کنید.");
+                return;
+            }
+
+            if (cookieManager.getCookieStore().getCookies().isEmpty() && prefs.isLoggedIn()) {
+                login(prefs.getUsername(), prefs.getPassword());
+            }
+
+            // Visit STClassList.aspx to ensure valid session
+            HttpURLConnection connPage = createConnection("/STClassList.aspx", "GET");
+            connPage.setRequestProperty("Referer", BASE_URL + "/index.aspx");
+            readStreamAndClose(connPage.getInputStream());
+
+            JSONObject payload = new JSONObject();
+            payload.put("tcguid", tcInfoGuid);
+
+            HttpURLConnection conn = createConnection("/STClasslist.aspx/GetClassLink", "POST");
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setRequestProperty("Accept", "application/json, text/javascript, */*; q=0.01");
+            conn.setRequestProperty("X-Requested-With", "XMLHttpRequest");
+            conn.setRequestProperty("Referer", BASE_URL + "/STClassList.aspx");
+            conn.setDoOutput(true);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
+            }
+
+            int code = conn.getResponseCode();
+            if (code != 200) {
+                if (!isRetry && prefs.isLoggedIn()) {
+                    login(prefs.getUsername(), prefs.getPassword());
+                    performFetchClassLink(context, tcInfoGuid, callback, true);
+                    return;
+                }
+                throw new Exception("خطا در دریافت لینک کلاس (کد: " + code + ")");
+            }
+
+            String raw = readStreamAndClose(conn.getInputStream());
+            JSONObject obj = new JSONObject(raw);
+            String d = obj.optString("d", "").trim();
+
+            if ("resno".equalsIgnoreCase(d) || d.isEmpty()) {
+                if (!isRetry && prefs.isLoggedIn()) {
+                    login(prefs.getUsername(), prefs.getPassword());
+                    performFetchClassLink(context, tcInfoGuid, callback, true);
+                    return;
+                }
+                if (callback != null) callback.onError("نشست کاربری منقضی شده است. لطفاً دوباره تلاش کنید.");
+            } else if ("nostartclass".equalsIgnoreCase(d)) {
+                if (callback != null) callback.onError("ساعت شروع کلاس نیست!");
+            } else if ("error".equalsIgnoreCase(d)) {
+                if (callback != null) callback.onError("خطای ورود به کلاس مجازی!");
+            } else if (d.startsWith("http://") || d.startsWith("https://")) {
+                if (callback != null) callback.onSuccess(d);
+            } else {
+                if (callback != null) callback.onError("پاسخ نامعتبر از سامانه: " + d);
+            }
+        } catch (Exception e) {
+            if (!isRetry && AppPreferences.getInstance(context).isLoggedIn()) {
+                try {
+                    login(AppPreferences.getInstance(context).getUsername(), AppPreferences.getInstance(context).getPassword());
+                    performFetchClassLink(context, tcInfoGuid, callback, true);
+                    return;
+                } catch (Exception ignored) {}
+            }
+            if (callback != null) callback.onError("خطا در اتصال به کلاس مجازی: " + e.getMessage());
+        }
     }
 
     private HttpURLConnection createConnection(String path, String method) throws Exception {

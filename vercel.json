@@ -10,6 +10,9 @@
     },
     "api/upload.js": {
       "maxDuration": 60
+    },
+    "api/classlink.js": {
+      "maxDuration": 30
     }
   },
   "rewrites": [

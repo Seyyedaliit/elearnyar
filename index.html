@@ -34,7 +34,7 @@
         <div class="header-titles">
           <div class="brand-row">
             <h1 class="app-title">elearnyar</h1>
-            <span class="badge-version">v1.9</span>
+            <span class="badge-version">v2.0</span>
           </div>
           <p id="tv-last-sync" class="last-sync-text">آخرین بروزرسانی: --</p>
         </div>
@@ -59,6 +59,7 @@
           <button class="nav-tab" data-tab="learning" role="tab">فایل‌های آموزشی</button>
           <button class="nav-tab" data-tab="messages" role="tab">پیام‌ها</button>
           <button class="nav-tab" data-tab="attendance" role="tab">حضور و غیاب</button>
+          <button class="nav-tab" data-tab="virtual" role="tab">کلاس مجازی</button>
         </div>
       </nav>
     </header>
@@ -143,6 +144,15 @@
           <p class="empty-text">اطلاعات حضور و غیابی یافت نشد.</p>
         </div>
         <div id="list-attendance" class="cards-list"></div>
+      </section>
+
+      <!-- View 5: Virtual Class (Adobe Connect) -->
+      <section id="view-virtual" class="tab-view" style="display: none;">
+        <div id="layout-empty-virtual" class="empty-state" style="display: none;">
+          <div class="empty-icon">🎥</div>
+          <p class="empty-text">هیچ کلاس مجازی یافت نشد.</p>
+        </div>
+        <div id="list-virtual-classes" class="cards-list"></div>
       </section>
 
     </main>
